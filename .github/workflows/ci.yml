@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [start, final]
+  pull_request:
+    branches: [start, final]
+  schedule:
+    - cron: "23 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # The branch ruleset can require one check name on both branches, so pull
+    # requests always report "CI passed". Rename it there too.
+    name: ${{ matrix.branch && format('Weekly ({0})', matrix.branch) || 'CI passed' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub only runs schedules from the default branch, so scheduled and
+        # manual runs check out both branches by name. An empty name checks out
+        # the commit that triggered the run.
+        branch: ${{ fromJSON(contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '["start", "final"]' || '[""]') }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Also lints and checks types.
+      - run: npm run build
+      - name: Run the Cypress tests
+        if: hashFiles('cypress.config.ts') != ''
+        uses: cypress-io/github-action@v7
+        with:
+          install: false
+          start: npm run start
+          wait-on: http://localhost:3000
+          browser: chrome
+      # Learners install the latest Cypress on this branch, so check that it
+      # still supports the Node.js version the branch asks for.
+      - name: Install the latest Cypress
+        if: matrix.branch == 'start'
+        run: |
+          npm install --save-dev --engine-strict cypress@latest
+          npx cypress verify
